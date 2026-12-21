@@ -1472,6 +1472,27 @@ def cutoff_text(bins, grades):
     return " | ".join(f"{g:g}: {float(c):g}" for g, c in zip(grades[1:], list(bins)[1:-1]))
 
 
+def exam_conflict(bank, label, file_bytes):
+    """Is `label` already in the archive with other students than this results export? Then adding it would
+    replace that exam's statistics and grades. Returns (students stored, students in this file) or None
+    (new label, or the same exam uploaded again, e.g. to continue grading)."""
+    from core import matnr_key, parse_olat
+    U = bank["Usage"]
+    used = U[(U["exam"] == label) & (U["status"] == "used")] if not U.empty else U
+    E = _sheet(bank, "Exams")
+    if used.empty and not (E["exam"] == label).any():
+        return None
+    df, _ = parse_olat(file_bytes)
+    df = df[~df["Vorname"].astype(str).isin(("testuser", "res-user"))]
+    new = {matnr_key(m) for m in df["Matrikelnummer"]} - {""}
+    try:
+        old = {matnr_key(m) for m in load_exam(bank, label)["results"]["Matrikelnummer"]} - {""}
+    except Exception:  # no graded exam stored: compare the number of students on the first question
+        n = pd.to_numeric(used.loc[used["pid"].isna(), "n"], errors="coerce").max() if not used.empty else None
+        return None if n is None or pd.isna(n) or int(n) == len(new) else (int(n), len(new))
+    return None if old == new else (len(old), len(new))
+
+
 def save_exam(bank, exam, date, payload, user):
     """Store/replace the graded results of an exam. Returns True if anything changed."""
     import hashlib

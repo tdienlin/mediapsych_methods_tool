@@ -290,38 +290,51 @@ def render():
                 st.success(f"Added to archive as used in “{label}” ({rep['items']} questions"
                            + (f", {rep['created']} title only" if rep["created"] else "") + ").")
             else:
-                pkey = (sig, st.session_state.get("bank_rev", 0), qb.editor_name())
-                pv = st.session_state.get("_preview")
-                if not pv or pv["key"] != pkey:
-                    nb = {k: v.copy() for k, v in qb.get_bank().items()}
-                    if prev and prev["sig"][:2] == sig[:2]:  # same file, new name/link: replace old record
-                        qb.unrecord(nb, prev["label"], prev["created"], dirty=False)
-                    rep = qb.record_results(nb, results_file.getvalue(), label, qb.editor_name(),
-                                            wording=wording, planned=planned, dirty=False)
+                clash = None
+                if not (prev and prev["sig"][:2] == sig[:2]):  # (re-linking the same file replaces its own record)
                     try:
-                        _pl = _default_graded(results_file.getvalue(), olat_items, olat_data, matches)
-                        if _pl:
-                            qb.save_exam(nb, label, _exam_date(results_file.name), _pl, qb.editor_name())
+                        clash = qb.exam_conflict(qb.get_bank(), label, results_file.getvalue())
                     except Exception:
-                        pass  # grading is stored later from the sidebar settings
-                    pv = {"key": pkey, "bank": nb, "rep": rep, "xlsx": qb.bank_to_xlsx(nb),
-                          "sig": sig, "label": label}
-                    st.session_state["_preview"] = pv
+                        clash = None
+                if clash:
+                    st.warning(f"“{label}” is already in the archive with other students ({clash[0]} stored, "
+                               f"{clash[1]} in this file). Adding replaces its statistics and grades. If this "
+                               "is a different exam, change the title, semester or Main / Repeat (section 2).")
+                if clash and not st.checkbox(f"Replace “{label}” in the archive", key=f"replace::{label}"):
+                    st.caption("Tick the box to add the exam anyway.")
+                else:
+                    pkey = (sig, st.session_state.get("bank_rev", 0), qb.editor_name())
+                    pv = st.session_state.get("_preview")
+                    if not pv or pv["key"] != pkey:
+                        nb = {k: v.copy() for k, v in qb.get_bank().items()}
+                        if prev and prev["sig"][:2] == sig[:2]:  # same file, new name/link: replace old record
+                            qb.unrecord(nb, prev["label"], prev["created"], dirty=False)
+                        rep = qb.record_results(nb, results_file.getvalue(), label, qb.editor_name(),
+                                                wording=wording, planned=planned, dirty=False)
+                        try:
+                            _pl = _default_graded(results_file.getvalue(), olat_items, olat_data, matches)
+                            if _pl:
+                                qb.save_exam(nb, label, _exam_date(results_file.name), _pl, qb.editor_name())
+                        except Exception:
+                            pass  # grading is stored later from the sidebar settings
+                        pv = {"key": pkey, "bank": nb, "rep": rep, "xlsx": qb.bank_to_xlsx(nb),
+                              "sig": sig, "label": label}
+                        st.session_state["_preview"] = pv
 
-                def _commit():
-                    p_ = st.session_state["_preview"]
-                    st.session_state["bank"] = p_["bank"]
-                    st.session_state["recorded"] = {"sig": p_["sig"], "label": p_["label"],
-                                                    "created": p_["rep"]["created_qids"], "rep": p_["rep"]}
-                    qb.bump_rev()
-                    st.session_state["archive_dirty"] = False
+                    def _commit():
+                        p_ = st.session_state["_preview"]
+                        st.session_state["bank"] = p_["bank"]
+                        st.session_state["recorded"] = {"sig": p_["sig"], "label": p_["label"],
+                                                        "created": p_["rep"]["created_qids"], "rep": p_["rep"]}
+                        qb.bump_rev()
+                        st.session_state["archive_dirty"] = False
 
-                add_pending = True
-                st.download_button("Add exam to archive & download", data=pv["xlsx"], file_name="archive.xlsx",
-                                   type="primary", on_click=_commit, use_container_width=True, key="add_exam",
-                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-                st.caption(f"Adds “{label}” to the archive and downloads the updated archive.xlsx. "
-                           "Grading starts after this.")
+                    add_pending = True
+                    st.download_button("Add exam to archive & download", data=pv["xlsx"], file_name="archive.xlsx",
+                                       type="primary", on_click=_commit, use_container_width=True, key="add_exam",
+                                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                    st.caption(f"Adds “{label}” to the archive and downloads the updated archive.xlsx. "
+                               "Grading starts after this.")
         else:
             st.caption("Enter exam name and semester (section 2) to add this exam to the archive.")
 
