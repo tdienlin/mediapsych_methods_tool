@@ -87,6 +87,9 @@ def deans_list_block(ctx):
         if rep["no_result"]:
             with st.expander(f"Students without a result ({len(rep['no_result'])})"):
                 html_table(with_name(pd.DataFrame(rep["no_result"])), max_height=320)
+        if rep["not_on_list"]:
+            with st.expander(f"Graded students not on the list ({len(rep['not_on_list'])}): add them by hand"):
+                html_table(with_name(pd.DataFrame(rep["not_on_list"])), max_height=320)
 
 
 def grades_view(ctx, key="", final=False):

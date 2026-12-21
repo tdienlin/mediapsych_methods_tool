@@ -25,6 +25,15 @@ def round_half_up(s):
     54.49999999 still counts as 54.5."""
     return np.floor(pd.Series(s, dtype=float).round(9) + 0.5).astype(int)
 
+def matnr_key(v):
+    """Matrikelnummer for matching: digits only, no leading zeros. '24-742-959', 24742959 and 24742959.0 (a number
+    column with an empty cell) all give '24742959'; '09-123-456' and the number 9123456 both give '9123456'."""
+    if v is None or (isinstance(v, float) and pd.isna(v)):
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return re.sub(r"\D", "", str(v)).lstrip("0")
+
 def build_question_rename(EXAM):
     rename = {}
     for sec_name, questions in EXAM.items():
@@ -216,11 +225,11 @@ div[data-testid="stMarkdownContainer"] table td.merged {{ vertical-align:top; bo
 # ═══════════════════════════════════════════════════════════════════════════════
 def fill_deans_list(file_bytes, results, grade_col="grade"):
     """Write each student's grade into the 'Modulbewertung' column of the dean's office list, matched by
-    Matrikelnummer (digits only, so '24-742-959' = '24742959'). Only those cells change; layout, protection
+    Matrikelnummer (matnr_key: '24-742-959' = 24742959). Only those cells change; layout, protection
     and drop-downs stay. Grades are written as text with two decimals ('4.50'), as in the list's drop-down.
     Returns (xlsx bytes, report dict)."""
     import openpyxl
-    digits = lambda v: re.sub(r"\D", "", str(v)) if v is not None and not (isinstance(v, float) and pd.isna(v)) else ""
+    digits = matnr_key
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes))
     ws, hdr, mcol, gcol = None, None, None, None
     for sh in wb.worksheets:
@@ -238,6 +247,7 @@ def fill_deans_list(file_bytes, results, grade_col="grade"):
     ncol = next((c.column for c in ws[hdr] if str(c.value).strip() == "Nachname"), None)
     vcol = next((c.column for c in ws[hdr] if str(c.value).strip() == "Vorname"), None)
     grade_of = {digits(m): g for m, g in zip(results["Matrikelnummer"], results[grade_col]) if digits(m)}
+    student_of = {digits(r["Matrikelnummer"]): r for _, r in results.iterrows() if digits(r["Matrikelnummer"])}
     filled, no_result, seen = 0, [], set()
     for r in range(hdr + 1, ws.max_row + 1):
         mk = digits(ws.cell(r, mcol).value)
@@ -252,7 +262,11 @@ def fill_deans_list(file_bytes, results, grade_col="grade"):
         ws.cell(r, gcol).value = f"{float(g):.2f}"
         filled += 1
         seen.add(mk)
-    not_on_list = [m for m in grade_of if m not in seen]
+    not_on_list = [{"Vorname": str(student_of[m].get("Vorname", "") or ""),
+                    "Nachname": str(student_of[m].get("Nachname", "") or ""),
+                    "Matrikelnummer": str(student_of[m]["Matrikelnummer"]),
+                    "Grade": f"{float(grade_of[m]):g}" if pd.notna(grade_of[m]) else ""}
+                   for m in grade_of if m not in seen]
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue(), {"filled": filled, "no_result": no_result, "not_on_list": not_on_list,

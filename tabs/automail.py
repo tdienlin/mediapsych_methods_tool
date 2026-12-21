@@ -26,7 +26,7 @@ def render(ctx):
         st.info(_msg)
     else:
         # ── Build shared export df ────────────────────────────────────────────
-        _mk = lambda c: c.map(lambda v: "" if pd.isna(v) else str(v).strip().removesuffix(".0"))
+        _mk = lambda c: c.map(matnr_key)
         _em = emails[["Matrikelnummer", "E-Mail"]].assign(_mk=lambda d: _mk(d["Matrikelnummer"]))
         results_export = (results.assign(_mk=_mk(results["Matrikelnummer"]))
                           .merge(_em[_em["_mk"] != ""].drop(columns="Matrikelnummer").drop_duplicates("_mk"),
