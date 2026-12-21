@@ -376,6 +376,11 @@ def render():
         emails, _email_note = match_emails(emails, results_raw)
         if _email_note:
             st.warning(_email_note)
+        _mm = results_raw.attrs.get("sum_mismatch") or {}
+        if _mm:
+            st.warning("Section totals recalculated from the question points: the totals in the uploaded file "
+                       "did not match their questions (" + ", ".join(f"{s}: {n} student(s)" for s, n in _mm.items())
+                       + "), e.g. because points were corrected in Excel. Grades use the recalculated totals.")
 
         sections = list(EXAM)
         ADMIN = ["Vorname", "Nachname", "Matrikelnummer"]

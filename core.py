@@ -128,7 +128,29 @@ def parse_olat(file_bytes):
         df["Total"] = df[qs].apply(pd.to_numeric, errors="coerce").sum(axis=1, min_count=1)
         EXAM = {"Total": qs}
 
+    # Section totals are always summed from the question points: points corrected in Excel (e.g. a wrongly
+    # keyed answer) would otherwise leave the old section sums in place. Students whose Excel sum differs
+    # are counted per section in df.attrs["sum_mismatch"].
+    df, mismatch = sum_sections(df, EXAM)
+    df.attrs["sum_mismatch"] = mismatch
+
     return df, EXAM
+
+
+def sum_sections(df, EXAM):
+    """Section columns = sum of their question columns. Returns (df, {section: students whose sum changed})."""
+    df = df.copy()
+    mismatch = {}
+    for sec, qs in EXAM.items():
+        if not qs or sec not in df.columns:
+            continue
+        new = df[qs].apply(pd.to_numeric, errors="coerce").sum(axis=1, min_count=1)
+        old = pd.to_numeric(df[sec], errors="coerce")
+        n = int(((new.fillna(0) - old.fillna(0)).abs() > 1e-9).sum())
+        if n:
+            mismatch[sec] = n
+        df[sec] = new
+    return df, mismatch
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
