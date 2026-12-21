@@ -494,6 +494,7 @@ def exam_archive(ctx):
                         "Total points": view["total_points"].map(_num), "Grading max": view["grading_max"].map(_num),
                         "Kulanzpunkt": view["kulanz"].map(qb.clean),
                         "Excluded questions": view["excluded"].map(lambda v: ", ".join(f"#{x.strip()}" for x in qb.clean(v).split(",") if x.strip())),
+                        "Recoded questions": (view["recoded"] if "recoded" in view else pd.Series("", index=view.index)).map(_recoded_nos),
                         "Cutoffs (min. % per grade)": view["cutoffs"].map(qb.clean),
                         "Saved by": view["saved_by"].map(qb.clean),
                         "Saved at": view["saved_at"].astype(str).str.replace("T", " ")})
@@ -781,3 +782,13 @@ def bin_section(bank, user):
         if st.button("Restore question", key="bin_restore"):
             qb.restore_question(bank, pick, user)
             st.rerun()
+
+
+def _recoded_nos(v):
+    """'#3, #21' from the Exams sheet's recoded column (JSON)."""
+    import json
+    try:
+        d = json.loads(qb.clean(v)) if qb.clean(v) else {}
+    except ValueError:
+        return ""
+    return ", ".join(f"#{n}" for n in sorted(d, key=int))

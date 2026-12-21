@@ -58,6 +58,7 @@ def render(ctx):
             grades_view(ctx)
         with sub_items:
             item_analysis_view(ctx, editable=True)
+            recode_block(ctx)
         with sub_students:
             students.students_view(ctx.results)
         with sub_mail:
@@ -180,7 +181,8 @@ def ia_with_keys(ctx):
     """Item analysis plus comparison keys: qkey = normalised question text, skey = normalised statement text
     (None where the wording is unknown, e.g. title-only questions with placeholder statements)."""
     import qbank as qb
-    ia = qb.item_analysis(ctx.olat_items, ctx.olat_data, ctx.matches)
+    ia = qb.item_analysis(ctx.olat_items, ctx.olat_data, ctx.matches,
+                          qb.recode_keys(ctx.olat_items, getattr(ctx, "recoded", None)))
     qk = {}
     for i, m in enumerate(ctx.matches or [], start=1):
         q = (m or {}).get("q") if isinstance(m, dict) else None
@@ -280,7 +282,9 @@ def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, 
     if not compact:
         cols["Section"] = df["section"]
         cols["Type"] = df["no"].map(ia[ia["level"] == "question"].set_index("no")["type"])
-    cols["Item"] = [item_html(t, lv, h) for t, lv, h in zip(df["item"], df["level"], hit)]
+    cols["Item"] = [item_html(t, lv, h) + (f' <span style="color:#b45309;">(key recoded: {_e(k.split()[0])})</span>'
+                                           if str(k).endswith("(recoded)") else "")
+                    for t, lv, h, k in zip(df["item"], df["level"], hit, df["key"])]
     cols["n"] = df["n"]
     cols["Ø"] = df["mean"]
     if not compact:
@@ -320,3 +324,87 @@ def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, 
 def _e(t):
     import html
     return html.escape(str(t))
+
+
+def recode_block(ctx):
+    """Correct a wrongly keyed KPrim statement or gap answer: every student's points on that question are
+    recalculated (in the sidebar, before grading). Stored with the exam in the archive."""
+    import json
+    import qbank as qb
+    items, ref = ctx.olat_items, getattr(ctx, "olat_data_orig", None)
+    if not items or ref is None:
+        return
+    rec = st.session_state.setdefault(f"recode::{ctx.label}", {})
+    cands = [(n, it, qb.recodable(it)) for n, it in enumerate(items, start=1) if qb.recodable(it)]
+    st.subheader("Recode answers")
+    st.caption("If an answer was keyed wrongly in OLAT, correct it here. Every student's points on that question "
+               "are recalculated from their answers; grades, statistics and e-mails use the new points. Points "
+               "corrected by hand in OLAT stay. The change is stored with the exam in the archive.")
+    if rec:
+        st.info("Recoded: " + " · ".join(f"#{n} {items[int(n) - 1]['title']}" for n in sorted(rec, key=int)
+                                         if int(n) <= len(items)))
+    if not cands:
+        st.caption("No question in this exam can be recoded (only KPrim and Lückentext with one gap).")
+        return
+    labels = {n: f"#{n} {it['title']} ({qb.TYPE_LABEL.get(kind, kind)})" for n, it, kind in cands}
+    # (labels must not change when a question gets recoded, or Streamlit resets the selection to the first one)
+    n = st.selectbox("Question", list(labels), key=f"rc_q::{ctx.label}", format_func=labels.get)
+    it, kind = items[n - 1], qb.recodable(items[n - 1])
+    cur = rec.get(str(n), {})
+    ed_key = f"rc_ed::{ctx.label}::{n}::{json.dumps(cur, sort_keys=True, ensure_ascii=False)}"
+    if kind == "KPRIM":
+        keys, _f, fit = qb.kprim_scoring(it, ref)
+        if fit < 0.95 or "" in keys:
+            st.warning(f"OLAT's scoring of this question could not be reproduced from the answers "
+                       f"({round(100 * fit)} % of students), so it can't be recoded here.")
+            return
+        m = (ctx.matches or [None] * len(items))[n - 1] or {}
+        parts = [p for p in ((m.get("q") or {}).get("parts") or []) if p.get("key") != "TEXT"] \
+            if qb.has_text(m.get("q")) else []
+        resp = [ref.iloc[:, c].map(qb.clean) for c in it["cols"]["parts"]]
+        new_keys = cur.get("keys", {})
+        tbl = pd.DataFrame({
+            "Statement": [(parts[j]["text"] if j < len(parts) else "") or f"Statement {j + 1}" for j in range(len(keys))],
+            "Answered +": [int((r == "+").sum()) for r in resp],
+            "Answered −": [int((r == "-").sum()) for r in resp],
+            "Key in OLAT": keys,
+            "Correct answer": [new_keys.get(str(j), k) for j, k in enumerate(keys, start=1)]})
+        ed = st.data_editor(tbl, key=ed_key, hide_index=True, use_container_width=True,
+                            disabled=["Statement", "Answered +", "Answered −", "Key in OLAT"],
+                            column_config={"Correct answer": st.column_config.SelectboxColumn(options=["+", "-"],
+                                                                                              required=True)})
+        change = {str(j): v for j, (v, k) in enumerate(zip(ed["Correct answer"], keys), start=1) if v != k}
+        new = {"keys": change} if change else {}
+    else:  # one gap: tick the answers that count as correct
+        vals, full, fit = qb.fib_scoring(it, ref)
+        if fit < 0.95:
+            st.warning(f"The same answer got different points in OLAT (consistent for {round(100 * fit)} % of "
+                       "students, e.g. partial credit), so this question can't be recoded here.")
+            return
+        resp = ref.iloc[:, it["cols"]["parts"][0]].map(qb.clean)
+        counts = resp[resp != ""].value_counts()
+        answers = cur.get("answers", {})
+        tbl = pd.DataFrame({
+            "Answer": list(counts.index),
+            "Students": [int(c) for c in counts],
+            "Points in OLAT": [vals.get(a) for a in counts.index],
+            "Correct": [bool(answers[a]) if a in answers else bool(vals.get(a)) for a in counts.index]})
+        st.caption(f"Correct answers get {full:g} point(s), the others 0.")
+        ed = st.data_editor(tbl, key=ed_key, hide_index=True, use_container_width=True,
+                            disabled=["Answer", "Students", "Points in OLAT"],
+                            column_config={"Correct": st.column_config.CheckboxColumn()})
+        change = {a: int(c) for a, c in zip(ed["Answer"], ed["Correct"]) if bool(c) != bool(vals.get(a))}
+        new = {"answers": change} if change else {}
+    if new:
+        before = pd.to_numeric(ref.iloc[:, it["cols"]["points"]], errors="coerce")
+        after = pd.to_numeric(qb.recode_frame(items, ref, {str(n): new}, ref)[0].iloc[:, it["cols"]["points"]],
+                              errors="coerce")
+        diff = (after - before).fillna(0)
+        st.caption(f"Points change for {int((diff > 0).sum())} student(s) up and {int((diff < 0).sum())} down "
+                   f"on this question.")
+    if new != cur:
+        if new:
+            rec[str(n)] = new
+        else:
+            rec.pop(str(n), None)
+        st.rerun()

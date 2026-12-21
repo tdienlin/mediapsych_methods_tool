@@ -14,7 +14,7 @@ import qbank as qb
 import streamlit.components.v1 as components
 from styles import _dept_b64, _uzh_b64
 
-EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status', 'excluded', 'excluded_q', 'excl_from_max', 'deans_file']
+EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status', 'excluded', 'excluded_q', 'excl_from_max', 'deans_file', 'recoded', 'olat_data_orig', 'recode_notes']
 
 
 GRADES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6]
@@ -90,10 +90,28 @@ def _grade(results, sections, grading_max, cuts, award_kp):
 
 
 def _payload(results, olat_items, olat_data, matches, bins, award_kp, grading_max, sections, full_points,
-             excluded=()):
-    return {"results": results, "olat_items": olat_items, "olat_data": olat_data, "matches": matches,
-            "bins": bins, "grades": GRADES, "award_kp": bool(award_kp), "grading_max": grading_max,
-            "full_points": full_points, "sections": sections, "excluded": sorted(excluded)}
+             excluded=(), recoded=None):
+    p = {"results": results, "olat_items": olat_items, "olat_data": olat_data, "matches": matches,
+         "bins": bins, "grades": GRADES, "award_kp": bool(award_kp), "grading_max": grading_max,
+         "full_points": full_points, "sections": sections, "excluded": sorted(excluded)}
+    if recoded:  # only when set, so exams saved before this feature keep their signature
+        p["recoded"] = recoded
+    return p
+
+
+def _recodes(label):
+    """Recoded answers of this exam ({question no.: …}, see qb.recode_frame); changed in the Item analysis tab."""
+    import json
+    k = f"recode::{label}"
+    if k not in st.session_state:  # start from what the archive stored for this exam
+        E = qb.get_bank().get("Exams")
+        row = E[E["exam"] == label] if E is not None and not E.empty and "recoded" in E else None
+        txt = qb.clean(row["recoded"].iloc[0]) if row is not None and len(row) else ""
+        try:
+            st.session_state[k] = json.loads(txt) if txt else {}
+        except ValueError:
+            st.session_state[k] = {}
+    return st.session_state[k]
 
 
 def _exclusions(label, n_items):
@@ -262,10 +280,16 @@ def render():
     # link the results export to archive questions
     label = qb.exam_label(sb_exam_name, sb_semester, sb_exam_type)
     wording, planned, matches, olat_items, olat_data = None, None, [], [], None
+    olat_data_orig, recoded, recode_notes = None, {}, []
     is_added = False
     add_pending = False  # the Add-exam button is showing (it saves everything, so no separate save button)
     if results_file is not None:
         olat_items, olat_data = qb.students_data(results_file.getvalue())
+        olat_data_orig = olat_data
+        recoded = _recodes(label)
+        olat_data, recode_notes = qb.recode_frame(olat_items, olat_data, recoded, olat_data_orig)
+        for _n in recode_notes:
+            st.warning(_n)
         link = "title"
         best = qb.best_sheet(wording_sheets, [it["title"] for it in olat_items])
         if best:  # question file uploaded: use the sheet whose titles fit these results best
@@ -377,6 +401,9 @@ def render():
         if _email_note:
             st.warning(_email_note)
         _mm = results_raw.attrs.get("sum_mismatch") or {}
+        if recoded:  # recoded answers: new points for those questions, then the section sums again
+            results_raw, _ = qb.recode_frame(olat_items, results_raw, recoded, olat_data_orig)
+            results_raw, _ = sum_sections(results_raw, EXAM)
         if _mm:
             st.warning("Section totals recalculated from the question points: the totals in the uploaded file "
                        "did not match their questions (" + ", ".join(f"{s}: {n} student(s)" for s, n in _mm.items())
@@ -464,7 +491,8 @@ def render():
                 try:
                     if qb.save_exam(qb.get_bank(), label, _exam_date(results_file.name),
                                     _payload(results, olat_items, olat_data, matches, bins, award_kp,
-                                             grading_max, sections, full_points, excluded), qb.editor_name()):
+                                             grading_max, sections, full_points, excluded, recoded),
+                                    qb.editor_name()):
                         qb.mark_dirty()
                 except Exception as e:
                     st.warning(f"Could not store the graded exam in the archive: {e}")

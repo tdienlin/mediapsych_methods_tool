@@ -46,7 +46,7 @@ U_COLS = ["qid", "pid", "origin_pid", "exam", "status", "order", "olat_title",
           "recorded_by", "recorded_at"]
 BIN_EXTRA = ["deleted_by", "deleted_at"]
 E_COLS = ["exam", "date", "n", "mean_grade", "pass_rate", "total_points", "grading_max", "cutoffs", "kulanz",
-          "excluded", "saved_by", "saved_at", "sig"]
+          "excluded", "recoded", "saved_by", "saved_at", "sig"]
 ED_COLS = ["exam", "chunk", "data"]  # full graded results of an exam (JSON, split into Excel-sized chunks)
 SHEETS = {"Questions": Q_COLS, "Parts": P_COLS, "Usage": U_COLS,
           "Bin_Questions": Q_COLS + BIN_EXTRA, "Bin_Parts": P_COLS + BIN_EXTRA,
@@ -893,6 +893,103 @@ def infer_keys(it, data):
     return out
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Recoding answers after the exam (a wrongly keyed statement / gap answer)
+# ─────────────────────────────────────────────────────────────────────────────
+# OLAT's export has the students' answers and points but no answer key. The scoring OLAT used is learned from
+# the original rows (KPrim: points per number of statements matching the key; gap: points per given answer),
+# and a student's points change only by the difference the new key makes, so manual corrections are kept.
+# recode = {question no. (1-based, as str): {"keys": {statement no. (str): "+"/"-"}}       (KPrim)
+#                                         or {"answers": {answer text: 1 (correct) / 0 (wrong)}}}  (one gap)
+
+def recodable(it):
+    """'KPRIM' (statements answered +/-), 'FIB' (one gap) or None."""
+    parts = it["cols"]["parts"]
+    if it["cols"]["points"] is None or not parts:
+        return None
+    if it.get("type") == "KPRIM" or (not it.get("type") and len(parts) == 4):
+        return "KPRIM"
+    if it.get("type") == "FIB" and len(parts) == 1:
+        return "FIB"
+    return None
+
+
+def _mode(s):
+    m = s.dropna().mode()
+    return float(m.iloc[0]) if len(m) else None
+
+
+def kprim_scoring(it, ref):
+    """(keys OLAT scored with, {statements matching the key: points}, share of students this reproduces)."""
+    keys = infer_keys(it, ref)
+    pts = pd.to_numeric(ref.iloc[:, it["cols"]["points"]], errors="coerce")
+    resp = [ref.iloc[:, c].map(clean) for c in it["cols"]["parts"]]
+    nc = sum((r == k).astype(int) for r, k in zip(resp, keys))
+    ok = pts.notna()
+    f = {int(n): _mode(pts[ok & (nc == n)]) for n in sorted(nc[ok].unique())}
+    fit = float((nc[ok].map(f) == pts[ok]).mean()) if ok.any() else 0.0
+    full = f.get(len(keys)) or (max(f.values()) if f else 0.0)
+    for n in range(len(keys) + 1):  # numbers of matches nobody had: OLAT's default (all = full, one wrong = half)
+        f.setdefault(n, full if n == len(keys) else full / 2 if n == len(keys) - 1 else 0.0)
+    return keys, f, fit
+
+
+def fib_scoring(it, ref):
+    """({answer: points OLAT gave for it}, full points, share of students with exactly those points) of a
+    one-gap question (the share is below 1 if the same answer got different points, e.g. partial credit)."""
+    pts = pd.to_numeric(ref.iloc[:, it["cols"]["points"]], errors="coerce")
+    resp = ref.iloc[:, it["cols"]["parts"][0]].map(clean)
+    ok = pts.notna()
+    vals = {a: _mode(pts[ok & (resp == a)]) for a in resp[ok].unique()}
+    vals = {a: v for a, v in vals.items() if v is not None}
+    fit = float((resp[ok].map(vals) == pts[ok]).mean()) if ok.any() else 0.0
+    return vals, float(pts.max()) if ok.any() else 0.0, fit
+
+
+def recode_frame(items, frame, recode, ref, min_fit=0.95):
+    """`frame` (same columns as the OLAT export) with the points of recoded questions recalculated.
+    ref: the original student rows, to learn OLAT's scoring. Returns (frame, notes about questions left alone)."""
+    if not recode:
+        return frame, []
+    frame, notes = frame.copy(), []
+    for no, rc in sorted(recode.items(), key=lambda x: int(x[0])):
+        n = int(no)
+        if not 1 <= n <= len(items):
+            continue
+        it = items[n - 1]
+        kind, pc = recodable(it), it["cols"]["points"]
+        pts = pd.to_numeric(frame.iloc[:, pc], errors="coerce")
+        if kind == "KPRIM" and rc.get("keys"):
+            keys, f, fit = kprim_scoring(it, ref)
+            if fit < min_fit or "" in keys:
+                notes.append(f"#{n} {it['title']}: OLAT's scoring could not be reproduced "
+                             f"({round(100 * fit)} % of students), so it was not recoded.")
+                continue
+            new = [rc["keys"].get(str(j), k) for j, k in enumerate(keys, start=1)]
+            resp = [frame.iloc[:, c].map(clean) for c in it["cols"]["parts"]]
+            old_nc = sum((r == k).astype(int) for r, k in zip(resp, keys))
+            new_nc = sum((r == k).astype(int) for r, k in zip(resp, new))
+            delta = new_nc.map(f) - old_nc.map(f)
+        elif kind == "FIB" and rc.get("answers"):
+            vals, full, fit = fib_scoring(it, ref)
+            if fit < min_fit:
+                notes.append(f"#{n} {it['title']}: the same answer got different points in OLAT "
+                             f"(consistent for {round(100 * fit)} % of students), so it was not recoded.")
+                continue
+            resp = frame.iloc[:, it["cols"]["parts"][0]].map(clean)
+            delta = resp.map(lambda a: (full if rc["answers"][a] else 0.0) - (vals.get(a) or 0.0)
+                             if a in rc["answers"] else 0.0)
+        else:
+            continue
+        frame.isetitem(pc, (pts + delta.astype(float)).where(pts.notna()))
+    return frame, notes
+
+
+def recode_keys(items, recode):
+    """{(question no., statement no.): new key} of recoded KPrim statements (for the item analysis)."""
+    return {(int(no), int(j)): k for no, rc in (recode or {}).items() for j, k in (rc.get("keys") or {}).items()}
+
+
 def _placeholder_parts(it, data):
     if it.get("type") not in ("KPRIM", "SC", "MC"):  # essays / gaps: no statement rows
         return []
@@ -1060,9 +1157,11 @@ def unrecord(bank, label, created_qids=(), dirty=True):
         mark_dirty()
 
 
-def item_analysis(items, data, matches):
+def item_analysis(items, data, matches, key_override=None):
     """Per question and per statement: difficulty (share of points / % correct) and
-    discrimination (corrected item-total correlation: item vs. total score without that question)."""
+    discrimination (corrected item-total correlation: item vs. total score without that question).
+    key_override: {(question no., statement no.): key} for recoded statements."""
+    key_override = key_override or {}
     pts = {}
     for i, it in enumerate(items):
         c = it["cols"]["points"]
@@ -1097,6 +1196,9 @@ def item_analysis(items, data, matches):
             row = {"level": "statement", "no": i + 1, "section": it["section"], "item": label,
                    "type": "", "key": key, "n": int((resp != "").sum()), "mean": None, "max": None,
                    "p": None, "r_it": None, "linked": ""}
+            if (i + 1, j + 1) in key_override:
+                key = key_override[(i + 1, j + 1)]
+                row["key"] = key + " (recoded)"
             if key not in ("+", "-") and set(resp.unique()) <= {"+", "-", ""} and (resp != "").any():
                 # infer the key: KPrim points grow with correct statements, so the answer whose
                 # respondents scored higher on this question is the correct one
@@ -1499,6 +1601,8 @@ def save_exam(bank, exam, date, payload, user):
     core = {k: payload.get(k) for k in ("results", "bins", "award_kp", "grading_max", "full_points", "sections")}
     if payload.get("excluded"):  # only when set, so exams saved before this feature keep their signature
         core["excluded"] = payload["excluded"]
+    if payload.get("recoded"):  # likewise
+        core["recoded"] = payload["recoded"]
     sig = hashlib.md5(json.dumps(core, default=_jsonable).encode()).hexdigest()
     E = _sheet(bank, "Exams")
     if ((E["exam"] == exam) & (E["sig"] == sig)).any():
@@ -1512,6 +1616,7 @@ def save_exam(bank, exam, date, payload, user):
            "cutoffs": cutoff_text(payload.get("bins"), payload.get("grades")),
            "kulanz": "yes" if payload.get("award_kp") else "no",
            "excluded": ", ".join(map(str, payload.get("excluded") or [])),
+           "recoded": json.dumps(payload["recoded"], ensure_ascii=False) if payload.get("recoded") else "",
            "saved_by": user or "unknown", "saved_at": now(), "sig": sig}
     bank["Exams"] = _append(E[E["exam"] != exam], [row], E_COLS)
     D = _sheet(bank, "Exam_Data")
