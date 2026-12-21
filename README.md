@@ -26,8 +26,6 @@ streamlit run tool.py
 
 The app opens automatically at `http://localhost:8501`.
 
-**Tests:** `pip install -r requirements-dev.txt`, then `pytest` (no Streamlit server needed).
-
 ## Folder structure
 
 ```
