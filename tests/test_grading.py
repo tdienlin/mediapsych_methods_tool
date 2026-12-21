@@ -34,3 +34,10 @@ def test_48_point_exam_unchanged():
     g = grade_of([26, 27, 24], grading_max=48)
     assert g["grade"].tolist() == [3.5, 4.0, 3.5]
     assert g["disc_pt"].tolist() == [1, 0, 0]
+
+
+def test_cutoffs_must_rise_strictly():
+    from sidebar import cuts_ok
+    assert cuts_ok(DEFAULT_CUTS)
+    assert not cuts_ok([5, 15, 25, 35, 45, 55, 55, 75, 85, 95])  # two equal: pd.cut would crash
+    assert not cuts_ok([5, 15, 25, 35, 45, 65, 55, 75, 85, 95])

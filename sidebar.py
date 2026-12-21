@@ -59,6 +59,11 @@ def _detect_max(olat_items, olat_data, matches, sections, EXAM):
     return detected, counts, from_q, len(per_item)
 
 
+def cuts_ok(cuts):
+    """Grade cutoffs must rise strictly from grade to grade (two equal cutoffs make grading fail)."""
+    return all(hi > lo for lo, hi in zip(cuts, cuts[1:]))
+
+
 def _grade(results, sections, grading_max, cuts, award_kp):
     """Totals, percent, grade, Kulanzpunkt columns. `results` = OLAT rows (admin + section columns)."""
     results = results.copy()
@@ -426,8 +431,8 @@ def render():
                     for dv, g in zip(reversed(DEFAULT_CUTS), reversed(GRADES[1:])):
                         cuts_dict[g] = st.number_input(f"Grade {g}", value=float(dv), step=1.0, key=f"cut_{g}")
                     cuts = [cuts_dict[g] for g in GRADES[1:]]
-                    if cuts != sorted(cuts):
-                        st.error("Cutoffs must be ascending.")
+                    if not cuts_ok(cuts):
+                        st.error("Cutoffs must rise from grade to grade (no two the same). Using the defaults.")
                         cuts = DEFAULT_CUTS
 
                 # ── 6. Kulanzpunkt ────────────────────────────────────────────
