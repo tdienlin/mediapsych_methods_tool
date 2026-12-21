@@ -21,7 +21,19 @@ tab_results, tab_archive, tab_examgen = st.tabs([
 ])
 
 with st.sidebar:
-    ctx = sidebar.render()
+    try:
+        ctx = sidebar.render()
+    except Exception as e:  # show what went wrong instead of a half-drawn page
+        st.error(f"The sidebar hit an error: {e}")
+        st.exception(e)
+        sidebar_error = e
+    else:
+        sidebar_error = None
+if sidebar_error is not None:
+    with tab_results:
+        st.error("The setup in the sidebar failed (details there), so the tabs can't be shown. Check the "
+                 "uploaded files; reloading the page starts over.")
+    st.stop()
 
 for tab, mod in [(tab_results, results),
                  (tab_archive, archive), (tab_examgen, examgen)]:
