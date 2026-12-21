@@ -239,7 +239,6 @@ def fill_deans_list(file_bytes, results, grade_col="grade"):
     ncol = next((c.column for c in ws[hdr] if str(c.value).strip() == "Nachname"), None)
     vcol = next((c.column for c in ws[hdr] if str(c.value).strip() == "Vorname"), None)
     grade_of = {digits(m): g for m, g in zip(results["Matrikelnummer"], results[grade_col]) if digits(m)}
-    student_of = {digits(r["Matrikelnummer"]): r for _, r in results.iterrows() if digits(r["Matrikelnummer"])}
     filled, no_result, seen = 0, [], set()
     for r in range(hdr + 1, ws.max_row + 1):
         mk = digits(ws.cell(r, mcol).value)
@@ -254,11 +253,7 @@ def fill_deans_list(file_bytes, results, grade_col="grade"):
         ws.cell(r, gcol).value = f"{float(g):.2f}"
         filled += 1
         seen.add(mk)
-    not_on_list = [{"Vorname": str(student_of[m].get("Vorname", "") or ""),
-                    "Nachname": str(student_of[m].get("Nachname", "") or ""),
-                    "Matrikelnummer": str(student_of[m]["Matrikelnummer"]),
-                    "Grade": f"{float(grade_of[m]):g}" if pd.notna(grade_of[m]) else ""}
-                   for m in grade_of if m not in seen]
+    not_on_list = [m for m in grade_of if m not in seen]
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue(), {"filled": filled, "no_result": no_result, "not_on_list": not_on_list,

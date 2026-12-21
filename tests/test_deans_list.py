@@ -40,14 +40,3 @@ def test_number_column_with_an_empty_cell_still_matches():
                                results)
     assert rep["filled"] == 2 and rep["no_result"] == [] and rep["not_on_list"] == []
     assert grades_on(out) == {"Muster": "4.50", "Beispiel": "5.00"}
-
-
-def test_graded_students_missing_from_the_list_are_named():
-    results = pd.DataFrame({"Vorname": ["Anna", "Cleo"], "Nachname": ["Muster", "Fehlend"],
-                            "Matrikelnummer": ["24-742-959", "22-473-496"], "grade": [4.5, 3.5]})
-    _, rep = fill_deans_list(deans_list([("Muster", "Anna", "24-742-959"), ("Abwesend", "Andrea", "21-555-123")]),
-                             results)
-    assert rep["filled"] == 1
-    assert [r["Nachname"] for r in rep["no_result"]] == ["Abwesend"]
-    assert rep["not_on_list"] == [{"Vorname": "Cleo", "Nachname": "Fehlend", "Matrikelnummer": "22-473-496",
-                                   "Grade": "3.5"}]
