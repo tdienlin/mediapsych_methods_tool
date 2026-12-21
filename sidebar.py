@@ -65,12 +65,12 @@ def _grade(results, sections, grading_max, cuts, award_kp):
     results[sections] = results[sections].fillna(0).astype(float)
     results['student_total'] = results[sections].sum(axis=1)
     results['percent'] = 100 / grading_max * results['student_total']
-    results['percent_round'] = results['percent'].round().astype(int)
+    results['percent_round'] = round_half_up(results['percent'])
     results = results[~results['Vorname'].isin(TEST_USERS)].copy()
     bins = [-np.inf] + list(cuts) + [np.inf]
 
     def to_grade(points):
-        pct = (100 / grading_max * points).round().astype(int)
+        pct = round_half_up(100 / grading_max * points)
         return pd.cut(pct, bins=bins, labels=GRADES, right=False).astype(float)
 
     results['grade'] = to_grade(results['student_total'])
@@ -80,7 +80,7 @@ def _grade(results, sections, grading_max, cuts, award_kp):
     if award_kp:
         results.loc[results['disc_pt'] == 1, 'grade'] = 4.0
         results['student_total_kp'] = results['student_total'] + results['disc_pt']
-    results['percent_kp'] = (100 / grading_max * results['student_total_kp']).round().astype(int)
+    results['percent_kp'] = round_half_up(100 / grading_max * results['student_total_kp'])
     return results, bins
 
 

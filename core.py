@@ -19,6 +19,12 @@ def slugify(name):
     name = re.sub(r'[^a-z0-9]+', '_', name)
     return name.strip('_')
 
+def round_half_up(s):
+    """Whole percent with .5 rounded up (54.5 -> 55). pandas/numpy round .5 to the nearest even number
+    (54.5 -> 54), which can cost a grade. Rounded to 9 decimals first, so float noise such as
+    54.49999999 still counts as 54.5."""
+    return np.floor(pd.Series(s, dtype=float).round(9) + 0.5).astype(int)
+
 def build_question_rename(EXAM):
     rename = {}
     for sec_name, questions in EXAM.items():
