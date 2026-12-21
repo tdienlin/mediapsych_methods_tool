@@ -7,7 +7,7 @@
 
 A Streamlit app of the Media Psychology & Methods division (IKMZ, UZH) for grading OLAT exams, writing the results emails (Thunderbird mail merge), keeping an archive of questions and graded exams, and generating new exams.
 
-**Online:** https://tdienlin.github.io/mediapsych_methods_tool/
+**Online:** https://www.tobiasdienlin.com/mediapsych_methods_tool/
 
 The online version runs entirely in your browser via [stlite](https://github.com/whitphx/stlite) (Pyodide). Uploaded files never leave your device; nothing is sent to a server. The first load takes ~15–30 s while Python starts in the browser.
 
