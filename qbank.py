@@ -234,13 +234,32 @@ def refresh_summaries(bank):
         P["used_in"] = P["origin_pid"].map(pused).fillna("")
 
 
+def _xlsx_text(v):
+    """Text Excel can store: Word's line break (Shift+Enter, \\x0b) becomes a normal line break, other control
+    characters (copied from Word / PDF) are dropped. openpyxl refuses to save a file that contains them."""
+    if not isinstance(v, str):
+        return v
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    return ILLEGAL_CHARACTERS_RE.sub("", v.replace("\x0b", "\n"))
+
+
+def write_sheet(writer, df, sheet_name, **kw):
+    """DataFrame.to_excel for user text: cleans control characters and keeps text starting with '='
+    (e.g. '= 0.05 …') as text, so Excel does not read it as a formula and it does not vanish on reload."""
+    df.apply(lambda c: c.map(_xlsx_text) if c.dtype == object else c).to_excel(writer, sheet_name=sheet_name, **kw)
+    for row in writer.sheets[sheet_name].iter_rows():
+        for cell in row:
+            if cell.data_type == "f":
+                cell.data_type = "s"
+
+
 def bank_to_xlsx(bank):
     refresh_summaries(bank)
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         for name, cols in SHEETS.items():
             df = bank.get(name, pd.DataFrame(columns=cols))
-            df[[c for c in cols if c in df.columns]].to_excel(w, sheet_name=name, index=False)
+            write_sheet(w, df[[c for c in cols if c in df.columns]], name, index=False)
     return buf.getvalue()
 
 
@@ -1179,7 +1198,7 @@ def export_olat_xlsx(exam_questions):
     df = pd.DataFrame(rows)
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        df.to_excel(w, index=False, header=False, sheet_name="Import")
+        write_sheet(w, df, "Import", index=False, header=False)
     return buf.getvalue()
 
 
