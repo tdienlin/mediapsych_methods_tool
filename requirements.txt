@@ -4,5 +4,5 @@ openpyxl
 pandas
 python-docx
 streamlit
-streamlit-sortables
+streamlit-sortables==0.3.1
 plotly
