@@ -829,7 +829,8 @@ def match_items(bank, items, wording=None, planned=None):
         pl = U[(U["exam"] == planned) & U["pid"].isna()]
         # planned rows (exam not yet recorded) or, once recorded, its used rows
         pl = pl[pl["status"] == ("planned" if (pl["status"] == "planned").any() else "used")].sort_values("order")
-        cands = [(r["olat_title"] or _title(bank, r["qid"]), r["qid"]) for _, r in pl.iterrows()]
+        live = set(bank["Questions"]["qid"])  # a question deleted since planning: matched by title instead
+        cands = [(r["olat_title"] or _title(bank, r["qid"]), r["qid"]) for _, r in pl.iterrows() if r["qid"] in live]
         for o, qid in zip(out, _occurrence_match(items, cands)):
             if qid and not o["q"]:
                 o.update(qid=qid, q=question_dict(bank, qid), via="planned exam")
