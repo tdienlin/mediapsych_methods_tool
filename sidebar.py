@@ -127,6 +127,17 @@ def _apply_exclusions(results, EXAM, excluded):
     return results, names
 
 
+def _arc_summary(bank):
+    """'23 question(s) · 64 statement(s) · 6 gap(s) · 0 in bin'. Statements = KPrim / SC / MC lines, gaps =
+    Lückentext blanks; the text pieces between gaps are stored as parts too but are not counted."""
+    Q, P = bank["Questions"], bank["Parts"]
+    real = P[P["key"].map(qb.clean) != "TEXT"]
+    qtype = real["qid"].map(Q.drop_duplicates("qid").set_index("qid")["type"])
+    n_gaps = int(qtype.isin(qb.GAP_TYPES).sum())
+    return (f"{len(Q)} question(s) · {len(real) - n_gaps} statement(s)"
+            + (f" · {n_gaps} gap(s)" if n_gaps else "") + f" · {len(bank['Bin_Questions'])} in bin")
+
+
 def _exam_date(name):
     d = re.search(r"\d{4}-\d{2}-\d{2}", name)
     return d.group(0) if d else qb.now()[:10]
@@ -316,8 +327,7 @@ def render():
         dirty = st.session_state.get("archive_dirty", False)
         with _arc_status.container():
             nq = len(b["Questions"])
-            st.caption(f"{nq} question(s) · {len(b['Parts'])} statement(s) · {len(b['Bin_Questions'])} in bin"
-                       if nq else "Archive is empty (new archive).")
+            st.caption(_arc_summary(b) if nq else "Archive is empty (new archive).")
             if dirty and not add_pending:  # later edits are saved with the round button (bottom right)
                 st.caption("Unsaved changes: download with the round button at the bottom right.")
             elif nq and not dirty:
