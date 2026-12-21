@@ -122,14 +122,6 @@ def parse_olat(file_bytes):
         df = df.rename(columns={orig: q_name})
     if pd.isna(df['Matrikelnummer'].iloc[-1]):
         df = df.iloc[:-1]
-    # registered but did not take the exam (no points at all): not part of grades and statistics
-    pts = [c for c in [*section_total_cols, *question_cols] if c in df.columns]
-    absent = (df[pts].apply(pd.to_numeric, errors="coerce").isna().all(axis=1) if pts
-              else pd.Series(False, index=df.index))
-    names = [" ".join(str(r[c]) for c in ("Vorname", "Nachname") if c in df and pd.notna(r[c]))
-             for _, r in df[absent].iterrows()]
-    df = df[~absent].copy()
-    df.attrs["absent"] = [n for n in names if n.split(" ")[0] not in ("testuser", "res-user")]
     if not EXAM and question_cols:  # test without sections: one section with all questions
         qs = list(question_cols)
         df = df.copy()
