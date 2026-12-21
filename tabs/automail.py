@@ -9,8 +9,30 @@ import io
 from datetime import datetime
 
 from core import *
+import qbank as qb
 
 _msg = "Upload the OLAT results export and the email list in the sidebar to use this tab."
+
+
+def section_item_points(EXAM, olat_items, olat_data, matches, excluded=()):
+    """{section: [max points of each question]} in exam order, without the questions in `excluded`
+    (1-based numbers). Empty if the items do not line up with the sections."""
+    flat = [s for s in EXAM for _ in EXAM[s]]
+    if not olat_items or len(flat) != len(olat_items):
+        return {}
+    out = {s: [] for s in EXAM}
+    for n, (s, (p, _src)) in enumerate(zip(flat, qb.detect_max_points(olat_items, olat_data, matches)), start=1):
+        if n not in set(excluded):
+            out[s].append(float(p))
+    return out
+
+
+def points_each(points, section_max):
+    """Points per question for "je X Punkte" if every question of the section is worth the same and they add
+    up to the section's max (not overridden), else None: the e-mail then gives the section total."""
+    if not points or len(set(points)) != 1 or abs(sum(points) - section_max) > 1e-9:
+        return None
+    return points[0]
 
 
 def render(ctx):
@@ -31,6 +53,12 @@ def render(ctx):
         results_export = (results.assign(_mk=_mk(results["Matrikelnummer"]))
                           .merge(_em[_em["_mk"] != ""].drop(columns="Matrikelnummer").drop_duplicates("_mk"),
                                  on="_mk", how="left").drop(columns="_mk"))
+        _no_mail = results_export["E-Mail"].map(lambda v: not str(v).strip() if pd.notna(v) else True)
+        if _no_mail.any():
+            st.warning(f"{int(_no_mail.sum())} student(s) have no e-mail address and will get no mail: "
+                       + ", ".join(f"{r['Vorname']} {r['Nachname']} ({r['Matrikelnummer']})"
+                                   for _, r in results_export[_no_mail].iterrows())
+                       + ". Add them to the e-mail list, or send their results by hand.")
         q_rename = build_question_rename(EXAM)
         results_export = results_export.rename(columns=q_rename)
         sec_rename = {sec: slugify(sec) for sec in sections}
@@ -64,12 +92,13 @@ def render(ctx):
         def num(v):
             return f"{v:g}"
 
+        item_pts = section_item_points(EXAM, ctx.olat_items, ctx.olat_data, ctx.matches,
+                                       ctx.excluded if ctx.excl_from_max else ())
         parts_txt = []
         for sec in sections:
-            n = len(EXAM[sec])
             mp = maxpoints.get(sec, 0)
-            each = mp / n if n else 0
-            per_q = bool(n) and float(each * 2).is_integer()
+            each = points_each(item_pts.get(sec), mp)
+            per_q = each is not None
             if de:
                 parts_txt.append(f"die {sec_de(sec)} ergaben je {num(each)} Punkt{'e' if each != 1 else ''}"
                                  if per_q else f"die {sec_de(sec)} ergaben insgesamt {num(mp)} Punkte")
