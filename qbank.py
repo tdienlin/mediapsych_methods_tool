@@ -790,6 +790,9 @@ def students_data(file_bytes, exclude=("testuser", "res-user")):
         data = data[~data.iloc[:, first["Vorname"]].astype(str).isin(exclude)]
     if "Matrikelnummer" in first:
         data = data[data.iloc[:, first["Matrikelnummer"]].notna()]
+    pcols = [it["cols"]["points"] for it in items if it["cols"]["points"] is not None]
+    if pcols:  # did not take the exam (no points at all): left out, as in the grading
+        data = data[data.iloc[:, pcols].apply(pd.to_numeric, errors="coerce").notna().any(axis=1)]
     return items, data.reset_index(drop=True)
 
 

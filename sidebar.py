@@ -374,6 +374,10 @@ def render():
             _test = results["Vorname"].astype(str).isin({"testuser", "res-user"})
             st.success(f"{int((~_test).sum())} students, {len(sections)} sections"
                        + (f" ({int(_test.sum())} test user(s) excluded)" if _test.any() else ""))
+            _absent = results_raw.attrs.get("absent", [])
+            if _absent:
+                st.caption(f"{len(_absent)} student(s) in the export without any points (did not take the exam), "
+                           "left out of grades and statistics: " + ", ".join(_absent))
 
             # ── 4. Max points (detected) ──────────────────────────────────────
             st.subheader("4. Max points")
